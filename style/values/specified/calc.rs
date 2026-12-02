@@ -1248,7 +1248,9 @@ impl CalcNode {
                     })
                 },
                 MathFunction::Random => {
-                    if !crate::pref!("layout.css.random.enabled") {
+                    // AhCut: never parsed, whatever the pref says. Its values differ between documents,
+                    // and the webview renderer has no random().
+                    if cfg!(feature = "ahcut") || !crate::pref!("layout.css.random.enabled") {
                         return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
                     }
 
@@ -1736,5 +1738,49 @@ impl CalcNode {
         )?
         .into_resolution()
         .map_err(|()| ParseError::custom(StyleParseErrorKind::UnspecifiedError))
+    }
+}
+
+#[cfg(all(test, feature = "servo", feature = "ahcut"))]
+mod ahcut_random_tests {
+    use crate::context::QuirksMode;
+    use crate::custom_properties::AttrTaint;
+    use crate::parser::{Parse, ParserContext};
+    use crate::stylesheets::{Namespaces, Origin, UrlExtraData};
+    use crate::values::specified::Length;
+    use cssparser::Parser;
+    use std::borrow::Cow;
+    use style_traits::ParsingMode;
+
+    fn parses(css: &str) -> bool {
+        let url_data = UrlExtraData::from(::url::Url::parse("https://example.invalid/").unwrap());
+        let context = ParserContext::new(
+            Origin::Author,
+            &url_data,
+            None,
+            ParsingMode::DEFAULT,
+            QuirksMode::NoQuirks,
+            Cow::Owned(Namespaces::default()),
+            None,
+            None,
+            AttrTaint::default(),
+        );
+        Parser::new(css)
+            .parse_entirely(|input| Length::parse(&context, input))
+            .is_ok()
+    }
+
+    #[test]
+    fn random_never_parses_although_the_pref_is_on() {
+        // The control: the pref is on (its default), so only the static gate keeps random() out.
+        assert!(crate::pref!("layout.css.random.enabled"));
+        assert!(parses("calc(10px + 5px)"));
+        for css in [
+            "random(10px, 200px)",
+            "random(--a, 10px, 200px)",
+            "calc(random(10px, 200px) + 1px)",
+        ] {
+            assert!(!parses(css), "{css}");
+        }
     }
 }
